@@ -7,7 +7,7 @@ import Animated, {
     withTiming,
     runOnJS
 } from 'react-native-reanimated';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 
 export type ToastType = 'success' | 'error' | 'info' | 'warning';
 

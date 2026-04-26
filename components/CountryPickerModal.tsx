@@ -9,9 +9,9 @@ import {
     SectionList,
     SafeAreaView,
     Platform,
+    Image,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 import countriesData from '../constants/countries.json';
 
 interface Country {
@@ -65,7 +65,6 @@ export default function CountryPickerModal({ visible, onClose, onSelect }: Props
             <Image
                 source={{ uri: item.flag }}
                 style={styles.flag}
-                contentFit="contain"
             />
             <Text style={styles.countryName}>
                 {item.name} <Text style={styles.dialCode}>({item.dial_code})</Text>

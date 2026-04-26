@@ -4,7 +4,6 @@ import {
     updateProfile,
     sendPasswordResetEmail,
     sendEmailVerification,
-    GoogleAuthProvider,
     FacebookAuthProvider,
     signInWithCredential,
     OAuthProvider
@@ -36,12 +35,10 @@ export const signUp = async (email: string, password: string, name: string, extr
     }
 };
 
-export const signInWithSocial = async (providerName: 'google' | 'facebook' | 'apple', idToken?: string, accessToken?: string) => {
+export const signInWithSocial = async (providerName: 'facebook' | 'apple', idToken?: string, accessToken?: string) => {
     try {
         let credential;
-        if (providerName === 'google') {
-            credential = GoogleAuthProvider.credential(idToken || '');
-        } else if (providerName === 'facebook') {
+        if (providerName === 'facebook') {
             credential = FacebookAuthProvider.credential(accessToken || '');
         } else if (providerName === 'apple') {
             const provider = new OAuthProvider('apple.com');
