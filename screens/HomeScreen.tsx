@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, TouchableOpacity, Text, Alert, Animated, Keyboard, PanResponder, ScrollView, Easing } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import LottieView from 'lottie-react-native';
 import { getCurrentLocation, requestLocationPermission, watchLocation, clearWatch } from '../utils/locationHelper';
 import MaterialCommunityIcon from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -30,7 +30,8 @@ const CustomMoonIcon = ({ size = 18 }: { size?: number }) => (
   </Svg>
 );
 
-export default function HomeScreen({ navigation }: any) {
+export default function HomeScreen({ navigation, route }: any) {
+  const insets = useSafeAreaInsets();
   const [location, setLocation] = useState<any>(null);
   const [routeCoordinates, setRouteCoordinates] = useState<any[]>([]);
   const [sunStats, setSunStats] = useState<any>(null);
@@ -45,6 +46,7 @@ export default function HomeScreen({ navigation }: any) {
   }, []);
 
   const cameraRef = useRef<any>(null);
+  const isRouteActiveRef = useRef(false);
 
   const isPopupExpandedRef = useRef(true);
   const popupAnim = useRef(new Animated.Value(1)).current;
@@ -129,6 +131,14 @@ export default function HomeScreen({ navigation }: any) {
       })
     ]).start(() => {
       setSunStats(null);
+      setRouteCoordinates([]);
+      setSearchQuery('');
+      isRouteActiveRef.current = false;
+      if (route.params) {
+        route.params.routeSource = null;
+        route.params.routeDest = null;
+        route.params.t = null;
+      }
       panY.setValue(0);
       popupAnim.setValue(1);
       isPopupExpandedRef.current = true;
@@ -255,7 +265,10 @@ export default function HomeScreen({ navigation }: any) {
         useNativeDriver: true,
       }),
     ]).start(() => {
-      navigation.navigate('Weather');
+      navigation.navigate('Weather', {
+        latitude: location?.latitude,
+        longitude: location?.longitude,
+      });
     });
   };
 
@@ -285,7 +298,7 @@ export default function HomeScreen({ navigation }: any) {
       const loc = await getCurrentLocation();
       setLocation(loc);
       
-      if (cameraRef.current) {
+      if (cameraRef.current && !isRouteActiveRef.current) {
         cameraRef.current.setCamera({
           centerCoordinate: [loc.longitude, loc.latitude],
           zoomLevel: 12,
@@ -300,7 +313,11 @@ export default function HomeScreen({ navigation }: any) {
     }
   };
 
-  const getRoute = async (start: { latitude: number, longitude: number }, end: { latitude: number, longitude: number }) => {
+  const getRoute = async (
+    start: { latitude: number, longitude: number },
+    end: { latitude: number, longitude: number },
+    date?: Date
+  ) => {
     try {
       const startLoc = `${start.longitude},${start.latitude}`;
       const endLoc = `${end.longitude},${end.latitude}`;
@@ -317,7 +334,7 @@ export default function HomeScreen({ navigation }: any) {
         }));
         setRouteCoordinates(coords);
 
-        const tripDate = new Date();
+        const tripDate = date || new Date();
         const analysis = analyzeSunExposure(coords, tripDate);
 
         const durationSeconds = data.routes[0].duration;
@@ -337,6 +354,57 @@ export default function HomeScreen({ navigation }: any) {
   useEffect(() => {
     getLocation();
   }, []);
+
+  // Listen to navigation parameters passed from TripFindScreen
+  useEffect(() => {
+    if (route.params?.routeSource && route.params?.routeDest) {
+      try {
+        const start = JSON.parse(route.params.routeSource);
+        const end = JSON.parse(route.params.routeDest);
+        const sourceName = route.params.sourceName || '';
+        const destName = route.params.destName || '';
+        const tripDateStr = route.params.tripDate;
+        const tripDate = tripDateStr ? new Date(tripDateStr) : new Date();
+
+        isRouteActiveRef.current = true;
+        setSearchQuery('');
+        
+        // Fetch and show the route
+        getRoute(start, end, tripDate);
+
+        // Center map camera to fit both points
+        if (cameraRef.current) {
+          cameraRef.current.setCamera({
+            centerCoordinate: [start.longitude, start.latitude],
+            zoomLevel: 10,
+            animationDuration: 1000,
+          });
+        }
+      } catch (err) {
+        console.error('Error parsing route params:', err);
+      }
+    }
+  }, [route.params?.routeSource, route.params?.routeDest, route.params?.t]);
+
+  // Listen to search screen selections
+  useEffect(() => {
+    if (route.params?.selectedPlace) {
+      try {
+        const place = JSON.parse(route.params.selectedPlace);
+        const [lon, lat] = place.geometry.coordinates;
+        setSearchQuery(place.properties.name || place.properties.city || '');
+        if (cameraRef.current) {
+          cameraRef.current.setCamera({
+            centerCoordinate: [lon, lat],
+            zoomLevel: 15,
+            animationDuration: 1000,
+          });
+        }
+      } catch (err) {
+        console.error('Error parsing selectedPlace:', err);
+      }
+    }
+  }, [route.params?.selectedPlace]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -389,7 +457,7 @@ export default function HomeScreen({ navigation }: any) {
       </View>
 
       {/* Header Search Bar */}
-      <View style={styles.searchContainer}>
+      <View style={[styles.searchContainer, { top: insets.top + 10 }]}>
         <TouchableOpacity
           style={styles.searchBar}
           activeOpacity={0.9}

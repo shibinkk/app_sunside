@@ -2,21 +2,28 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, PanResponder } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { StatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Geolocation from '@react-native-community/geolocation';
 
 const Location = {
-  requestForegroundPermissionsAsync: async () => ({ status: 'granted' }),
-  getCurrentPositionAsync: (): Promise<{ coords: { latitude: number, longitude: number } }> => new Promise(res => Geolocation.getCurrentPosition(pos => res({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude } }), err => console.log(err), { enableHighAccuracy: true })),
-  reverseGeocodeAsync: async ({latitude, longitude}: {latitude: number, longitude: number}) => {
-    try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`);
-      const data = await res.json();
-      return [{ city: data.address.city || data.address.town || data.address.village, country: data.address.country, region: data.address.state }];
-    } catch (e) { return []; }
-  }
+    requestForegroundPermissionsAsync: async () => ({ status: 'granted' }),
+    getCurrentPositionAsync: (): Promise<{ coords: { latitude: number, longitude: number } }> =>
+        new Promise((resolve, reject) =>
+            Geolocation.getCurrentPosition(
+                pos => resolve({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude } }),
+                err => reject(err),
+                { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+            )
+        ),
+    reverseGeocodeAsync: async ({ latitude, longitude }: { latitude: number, longitude: number }) => {
+        try {
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`);
+            const data = await res.json();
+            return [{ city: data.address.city || data.address.town || data.address.village, country: data.address.country, region: data.address.state }];
+        } catch (e) { return []; }
+    }
 };
 import LottieView from 'lottie-react-native';
 import Svg, { Path, Circle, Defs, LinearGradient as SvgLinearGradient, Stop, G, Line, Text as SvgText, Rect } from 'react-native-svg';
@@ -38,6 +45,7 @@ const getWeatherLottieSource = (code: number) => {
 
 const humidityLottieSource = require('../assets/lottie/weather/humidity.json');
 const windLottieSource = require('../assets/lottie/weather/wind.json');
+const weatherLoaderLottie = require('../assets/lottie/1120ca72-1181-11ee-b0eb-277173653eda (1).json');
 
 // --- Overview Graph Component ---
 const OverviewGraph = ({ data, activeTab }: { data: number[], activeTab: string }) => {
@@ -255,6 +263,7 @@ const DetailCard = ({ title, children, icon }: { title: string, children: React.
 
 export default function WeatherScreen() {
     const navigation = useNavigation<any>();
+    const route = useRoute<any>();
     const insets = useSafeAreaInsets();
     const [loading, setLoading] = useState(true);
     const [weatherData, setWeatherData] = useState<any>(null);
@@ -270,22 +279,50 @@ export default function WeatherScreen() {
         try {
             setWeatherData(null);
             setLoading(true);
-            let { status } = await Location.requestForegroundPermissionsAsync();
-            if (status !== 'granted') {
-                setLocationName({ city: 'Permission', country: 'Denied' });
-                setLoading(false);
-                return;
+
+            let latitude = route.params?.latitude || 10.8505;
+            let longitude = route.params?.longitude || 76.2711;
+            let city = 'Kochi';
+            let country = 'India';
+
+            const gpsFetched = !!(route.params?.latitude && route.params?.longitude);
+
+            if (!gpsFetched) {
+                try {
+                    let { status } = await Location.requestForegroundPermissionsAsync();
+                    if (status === 'granted') {
+                        const location = await Location.getCurrentPositionAsync();
+                        latitude = location.coords.latitude;
+                        longitude = location.coords.longitude;
+                    }
+                } catch (locErr) {
+                    console.warn('GPS location retrieval failed:', locErr);
+                }
             }
-            let location = await Location.getCurrentPositionAsync();
-            const { latitude, longitude } = location.coords;
-            const geocode = await Location.reverseGeocodeAsync({ latitude, longitude });
-            if (geocode.length > 0) {
-                setLocationName({ city: geocode[0].city || geocode[0].region || 'Unknown', country: geocode[0].country || '' });
+
+            const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,relative_humidity_2m,surface_pressure,precipitation,uv_index&daily=sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7`;
+            const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latitude}&longitude=${longitude}&current=european_aqi,pm2_5&timezone=auto`;
+
+            const [weatherResponse, aqiResponse, geocode] = await Promise.all([
+                fetch(weatherUrl),
+                fetch(aqiUrl),
+                Location.reverseGeocodeAsync({ latitude, longitude }).catch(err => {
+                    console.warn('Geocoding failed:', err);
+                    return [];
+                })
+            ]);
+
+            const [wData, aData] = await Promise.all([
+                weatherResponse.json(),
+                aqiResponse.json()
+            ]);
+
+            if (geocode && geocode.length > 0) {
+                city = geocode[0].city || geocode[0].region || 'Unknown';
+                country = geocode[0].country || '';
             }
-            const weatherResponse = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,relative_humidity_2m,surface_pressure,precipitation,uv_index&daily=sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7`);
-            const wData = await weatherResponse.json();
-            const aqiResponse = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latitude}&longitude=${longitude}&current=european_aqi,pm2_5&timezone=auto`);
-            const aData = await aqiResponse.json();
+
+            setLocationName({ city, country });
             setWeatherData({ ...wData, aqi: aData });
         } catch (error) {
             console.error('Error fetching weather:', error);
@@ -300,7 +337,7 @@ export default function WeatherScreen() {
         return (
             <View style={styles.loadingContainer}>
                 <LottieView
-                    source={{ uri: 'https://lottie.host/ba48844f-e27e-4e3e-a60f-3988168870fd/kAe0jlmsvN.lottie' }}
+                    source={weatherLoaderLottie}
                     autoPlay
                     loop
                     style={styles.loadingLottie}
@@ -385,7 +422,7 @@ export default function WeatherScreen() {
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: '#FFFFFF' },
     loadingContainer: { flex: 1, backgroundColor: '#FFFFFF', justifyContent: 'center', alignItems: 'center', },
-    loadingLottie: { width: 300, height: 300 },
+    loadingLottie: { width: 300, height: 300, alignSelf: 'center', transform: [{ translateX: -90 }] },
     loadingText: { marginTop: -20, color: '#64748B', fontSize: 16, fontWeight: '700', letterSpacing: 0.5 },
     header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20 },
     headerBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F1F5F9', borderRadius: 18 },
