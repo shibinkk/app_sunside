@@ -141,7 +141,7 @@ const OverviewGraph = ({ data, activeTab }: { data: number[], activeTab: string 
             <View style={[styles.graphTooltip, { left: activePoint.x - 45, top: activePoint.y - 45 }]}>
                 <Ionicons name={activeTab === 'Humidity' ? 'water' : activeTab === 'Rainfall' ? 'umbrella' : 'speedometer'} size={10} color="#3B82F6" style={{ marginRight: 4 }} />
                 <Text style={styles.graphTooltipText}>
-                    {activeTab === 'Humidity' ? 'Humidity' : 'Avg'} {Math.round(data[activeIndex])}{activeTab === 'Humidity' ? '%' : activeTab === 'Pressure' ? ' hPa' : 'mm'}
+                    {activeTab === 'Humidity' ? 'Humidity' : 'Avg'} {Math.round(data[activeIndex])}{activeTab === 'Humidity' ? '%' : activeTab === 'Wind' ? ' km/h' : 'mm'}
                 </Text>
                 <View style={styles.tooltipArrow} />
             </View>
@@ -268,7 +268,7 @@ export default function WeatherScreen() {
     const [loading, setLoading] = useState(true);
     const [weatherData, setWeatherData] = useState<any>(null);
     const [locationName, setLocationName] = useState({ city: 'Loading...', country: '' });
-    const [activeOverviewTab, setActiveOverviewTab] = useState<'Humidity' | 'Rainfall' | 'Pressure'>('Humidity');
+    const [activeOverviewTab, setActiveOverviewTab] = useState<'Humidity' | 'Rainfall' | 'Wind'>('Humidity');
 
     const conditionMap: Record<number, string> = {
         0: 'Sunny', 1: 'Clear', 2: 'Partly Cloudy', 3: 'Cloudy', 45: 'Foggy', 48: 'Foggy', 51: 'Drizzle', 61: 'Rainy', 80: 'Showers', 95: 'Stormy'
@@ -300,7 +300,7 @@ export default function WeatherScreen() {
                 }
             }
 
-            const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,relative_humidity_2m,surface_pressure,precipitation,uv_index&daily=sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7`;
+            const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,relative_humidity_2m,surface_pressure,precipitation,uv_index,wind_speed_10m&daily=sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7`;
             const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latitude}&longitude=${longitude}&current=european_aqi,pm2_5&timezone=auto`;
 
             const [weatherResponse, aqiResponse, geocode] = await Promise.all([
@@ -395,10 +395,41 @@ export default function WeatherScreen() {
                     ))}
                 </ScrollView>
                 <View style={styles.overviewContainer}>
-                    <View style={styles.overviewTopRow}><Text style={styles.overviewTitle}>Overview</Text><View style={styles.tabContainer}>{(['Humidity', 'Rainfall', 'Pressure'] as const).map(tab => (<TouchableOpacity key={tab} onPress={() => setActiveOverviewTab(tab)} style={[styles.tabBtn, activeOverviewTab === tab && styles.tabBtnActive]}><Ionicons name={tab === 'Humidity' ? 'water' : tab === 'Rainfall' ? 'umbrella' : 'speedometer'} size={12} color={activeOverviewTab === tab ? '#3B82F6' : '#94A3B8'} style={{ marginRight: 4 }} /><Text style={[styles.tabText, activeOverviewTab === tab && styles.tabTextActive]}>{tab}</Text></TouchableOpacity>))}</View></View>
+                    <View style={styles.overviewTopRow}>
+                        <View style={styles.tabContainer}>
+                            {(['Humidity', 'Rainfall', 'Wind'] as const).map(tab => (
+                                <TouchableOpacity 
+                                    key={tab} 
+                                    onPress={() => setActiveOverviewTab(tab)} 
+                                    style={[styles.tabBtn, activeOverviewTab === tab && styles.tabBtnActive]}
+                                >
+                                    <Ionicons 
+                                        name={tab === 'Humidity' ? 'water' : tab === 'Rainfall' ? 'umbrella' : 'speedometer'} 
+                                        size={12} 
+                                        color={activeOverviewTab === tab ? '#3B82F6' : '#94A3B8'} 
+                                        style={{ marginRight: 4 }} 
+                                    />
+                                    <Text style={[styles.tabText, activeOverviewTab === tab && styles.tabTextActive]}>
+                                        {tab}
+                                    </Text>
+                                </TouchableOpacity>
+                            ))}
+                        </View>
+                    </View>
                     <OverviewGraph activeTab={activeOverviewTab} data={(() => {
                         const dailyBuckets: number[][] = Array.from({ length: 7 }, () => []);
-                        weatherData.hourly.time.forEach((t: any, i: any) => { const dIdx = Math.floor(i / 24); if (dIdx < 7) dailyBuckets[dIdx].push(activeOverviewTab === 'Humidity' ? weatherData.hourly.relative_humidity_2m[i] : activeOverviewTab === 'Pressure' ? weatherData.hourly.surface_pressure[i] : weatherData.hourly.precipitation[i]); });
+                        weatherData.hourly.time.forEach((t: any, i: any) => {
+                            const dIdx = Math.floor(i / 24);
+                            if (dIdx < 7) {
+                                dailyBuckets[dIdx].push(
+                                    activeOverviewTab === 'Humidity'
+                                        ? weatherData.hourly.relative_humidity_2m[i]
+                                        : activeOverviewTab === 'Wind'
+                                        ? weatherData.hourly.wind_speed_10m[i]
+                                        : weatherData.hourly.precipitation[i]
+                                );
+                            }
+                        });
                         return dailyBuckets.map(b => b.length ? b.reduce((a, b) => a + b) / b.length : 0);
                     })()} />
                 </View>
@@ -453,10 +484,10 @@ const styles = StyleSheet.create({
     hourTime: { color: '#64748B', fontSize: 9, fontWeight: '700' },
     hourTemp: { color: '#0F172A', fontSize: 13, fontWeight: '800' },
     overviewContainer: { margin: 12, backgroundColor: '#FFFFFF', borderRadius: 24, paddingVertical: 20, paddingHorizontal: 12, borderWidth: 1, borderColor: '#F1F5F9', shadowColor: '#64748B', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.05, shadowRadius: 20, elevation: 5 },
-    overviewTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+    overviewTopRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginBottom: 15, width: '100%' },
     overviewTitle: { fontSize: 18, fontWeight: '800', color: '#1E293B' },
-    tabContainer: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 20, padding: 4 },
-    tabBtn: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 7, paddingVertical: 7, borderRadius: 16 },
+    tabContainer: { flexDirection: 'row', backgroundColor: '#F1F5F9', borderRadius: 20, padding: 4, width: '100%', justifyContent: 'space-between' },
+    tabBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 9, borderRadius: 16, flex: 1 },
     tabBtnActive: { backgroundColor: '#FFFFFF', shadowColor: '#3B82F6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 3 },
     tabText: {
         fontSize: 10,
