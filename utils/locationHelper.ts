@@ -62,21 +62,24 @@ export const getCurrentLocation = (): Promise<{latitude: number; longitude: numb
           longitude: position.coords.longitude,
         });
       },
-      (error: GeolocationError) => {
-        // Fallback to low accuracy / networking instantly if GPS takes too long
-        Geolocation.getCurrentPosition(
-          (fallbackPos: GeolocationResponse) => {
+      async (err: GeolocationError) => {
+        console.warn('GPS location failed, trying IP fallback:', err);
+        try {
+          const res = await fetch('https://ip-api.com/json/');
+          const data = await res.json();
+          if (data && typeof data.lat === 'number' && typeof data.lon === 'number') {
             resolve({
-              latitude: fallbackPos.coords.latitude,
-              longitude: fallbackPos.coords.longitude,
+              latitude: data.lat,
+              longitude: data.lon,
             });
-          },
-          (err: GeolocationError) => reject(err),
-          { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
-        );
+          } else {
+            reject(err);
+          }
+        } catch (ipErr) {
+          reject(err);
+        }
       },
-      // Use 1 minute cache, and 3000ms timeout before falling back to network
-      { enableHighAccuracy: true, timeout: 3000, maximumAge: 60000 }
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
     );
   });
 };

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, PanResponder } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, PanResponder, Image } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -7,22 +7,40 @@ import { StatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Geolocation from '@react-native-community/geolocation';
 
+import { requestLocationPermission, getCurrentLocation } from '../utils/locationHelper';
+
 const Location = {
-    requestForegroundPermissionsAsync: async () => ({ status: 'granted' }),
-    getCurrentPositionAsync: (): Promise<{ coords: { latitude: number, longitude: number } }> =>
-        new Promise((resolve, reject) =>
-            Geolocation.getCurrentPosition(
-                pos => resolve({ coords: { latitude: pos.coords.latitude, longitude: pos.coords.longitude } }),
-                err => reject(err),
-                { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
-            )
-        ),
+    requestForegroundPermissionsAsync: async () => {
+        const granted = await requestLocationPermission();
+        return { status: granted ? 'granted' : 'denied' };
+    },
+    getCurrentPositionAsync: async (): Promise<{ coords: { latitude: number, longitude: number } }> => {
+        const loc = await getCurrentLocation();
+        return { coords: { latitude: loc.latitude, longitude: loc.longitude } };
+    },
     reverseGeocodeAsync: async ({ latitude, longitude }: { latitude: number, longitude: number }) => {
         try {
-            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`);
+            const res = await fetch(
+                `https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json`,
+                { headers: { 'User-Agent': 'SunsideWeatherApp/1.0 (contact@sunside.app)' } }
+            );
+            if (!res.ok) {
+                console.warn('[Location Debug] Nominatim HTTP error:', res.status);
+                return [];
+            }
             const data = await res.json();
-            return [{ city: data.address.city || data.address.town || data.address.village, country: data.address.country, region: data.address.state }];
-        } catch (e) { return []; }
+            const addr = data.address || {};
+            const city = addr.city || addr.town || addr.village
+                || addr.municipality || addr.county || addr.suburb
+                || addr.hamlet || addr.locality || data.name
+                || addr.state_district;
+            console.log('[Location Debug] Nominatim address:', JSON.stringify(addr));
+            console.log('[Location Debug] Resolved city:', city);
+            return [{ city, country: addr.country, region: addr.state }];
+        } catch (e) {
+            console.warn('[Location Debug] Reverse geocode failed:', e);
+            return [];
+        }
     }
 };
 import LottieView from 'lottie-react-native';
@@ -36,10 +54,12 @@ const getWeatherLottieSource = (code: number) => {
     if (code >= 1 && code <= 2) return require('../assets/lottie/weather/partly-cloudy-day.json');
     if (code === 3) return require('../assets/lottie/weather/cloudy.json');
     if (code === 45 || code === 48) return require('../assets/lottie/weather/fog.json');
-    if (code >= 51 && code <= 55) return require('../assets/lottie/weather/drizzle.json');
-    if (code >= 61 && code <= 65) return require('../assets/lottie/weather/rain.json');
+    if (code >= 51 && code <= 57) return require('../assets/lottie/weather/drizzle.json');
+    if (code >= 61 && code <= 67) return require('../assets/lottie/weather/rain.json');
+    if (code >= 71 && code <= 77) return require('../assets/lottie/weather/cloudy.json');
     if (code >= 80 && code <= 82) return require('../assets/lottie/weather/extreme-rain.json');
-    if (code >= 95) return require('../assets/lottie/weather/thunderstorms.json');
+    if (code >= 85 && code <= 86) return require('../assets/lottie/weather/cloudy.json');
+    if (code >= 95 && code <= 99) return require('../assets/lottie/weather/thunderstorms.json');
     return require('../assets/lottie/weather/overcast.json');
 };
 
@@ -182,9 +202,33 @@ const SunriseSunset = ({ sunrise, sunset }: { sunrise: string, sunset: string })
 
 // --- UV Index Component ---
 const UVIndex = ({ value }: { value: number }) => {
-    const radius = 35;
-    const centerX = 60; // Centered for 120 width
-    const centerY = 60; // Moved down to provide top room
+    const getUVStatus = (val: number) => {
+        if (val <= 2) {
+            return {
+                label: 'Low Risk',
+                color: '#10B981',
+                image: require('../assets/images/good_uv.png')
+            };
+        }
+        if (val <= 5) {
+            return {
+                label: 'Moderate',
+                color: '#F59E0B',
+                image: require('../assets/images/medium_uv.png')
+            };
+        }
+        return {
+            label: 'High Risk',
+            color: '#EF4444',
+            image: require('../assets/images/high_uv.png')
+        };
+    };
+
+    const status = getUVStatus(value);
+
+    const radius = 45;
+    const centerX = 70; // Centered for 140 width
+    const centerY = 70; // Moved down to provide top room
     const normalizedValue = Math.min(12, value);
     const progress = normalizedValue / 12;
     const angle = progress * Math.PI;
@@ -200,31 +244,36 @@ const UVIndex = ({ value }: { value: number }) => {
     const scalePoints = [0, 3, 6, 9, 12];
 
     return (
-        <View style={styles.detailCardContent}>
-            <View style={{ height: 85, width: 120, alignItems: 'center', justifyContent: 'center' }}>
-                <Svg width="120" height="85" viewBox="0 0 120 85">
-                    <Path d={gaugePath} stroke="#F1F5F9" strokeWidth="6" fill="none" strokeLinecap="round" />
-                    <Path d={progressPath} stroke="#3B82F6" strokeWidth="6" fill="none" strokeLinecap="round" />
+        <View style={styles.uvContainer}>
+            <View style={styles.uvLeftSection}>
+                <View style={{ height: 95, width: 140, alignItems: 'center', justifyContent: 'center' }}>
+                    <Svg width="140" height="95" viewBox="0 0 140 95">
+                        <Path d={gaugePath} stroke="#F1F5F9" strokeWidth="6" fill="none" strokeLinecap="round" />
+                        <Path d={progressPath} stroke={status.color} strokeWidth="6" fill="none" strokeLinecap="round" />
 
-                    {scalePoints.map((val, i) => {
-                        const p = val / 12;
-                        const a = Math.PI + (p * Math.PI);
-                        const tx = centerX + (radius + 12) * Math.cos(a);
-                        const ty = centerY + (radius + 12) * Math.sin(a);
-                        return (
-                            <SvgText key={i} x={tx} y={ty} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#94A3B8">{val}</SvgText>
-                        );
-                    })}
+                        {scalePoints.map((val, i) => {
+                            const p = val / 12;
+                            const a = Math.PI + (p * Math.PI);
+                            const tx = centerX + (radius + 12) * Math.cos(a);
+                            const ty = centerY + (radius + 12) * Math.sin(a);
+                            return (
+                                <SvgText key={i} x={tx} y={ty} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#94A3B8">{val}</SvgText>
+                            );
+                        })}
 
-                    <SvgText x={centerX} y={centerY + 5} textAnchor="middle" fontSize="18" fontWeight="900" fill="#1E293B">{value.toFixed(1)}</SvgText>
-                    <SvgText x={centerX} y={centerY + 18} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#94A3B8">UV INDEX</SvgText>
-                </Svg>
+                        <SvgText x={centerX} y={centerY + 5} textAnchor="middle" fontSize="20" fontWeight="900" fill="#1E293B">{value.toFixed(1)}</SvgText>
+                        <SvgText x={centerX} y={centerY + 19} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#94A3B8">UV INDEX</SvgText>
+                    </Svg>
+                </View>
+                <View style={styles.uvStatusRow}>
+                    <Ionicons name="sunny" size={12} color={status.color} style={{ marginRight: 4 }} />
+                    <Text style={[styles.uvStatusText, { color: status.color }]} numberOfLines={1}>
+                        {status.label}
+                    </Text>
+                </View>
             </View>
-            <View style={styles.uvStatusRow}>
-                <Ionicons name="sunny" size={12} color="#FFB800" style={{ marginRight: 4 }} />
-                <Text style={styles.uvStatusText} numberOfLines={1}>
-                    {value <= 2 ? 'Low Risk' : value <= 5 ? 'Moderate' : 'High Risk'}
-                </Text>
+            <View style={styles.uvImageSection}>
+                <Image source={status.image} style={styles.uvClipart} resizeMode="contain" />
             </View>
         </View>
     );
@@ -233,24 +282,61 @@ const UVIndex = ({ value }: { value: number }) => {
 // --- Air Quality Component ---
 const AirQuality = ({ aqi, pm25 }: { aqi: number, pm25: number }) => {
     const getAQIStatus = (val: number) => {
-        if (val <= 50) return { label: 'Good', color: '#10B981' };
-        if (val <= 100) return { label: 'Mod', color: '#F59E0B' };
-        return { label: 'Poor', color: '#EF4444' };
+        if (val <= 50) {
+            return {
+                label: 'Good',
+                color: '#10B981',
+                image: require('../assets/images/good.png')
+            };
+        }
+        if (val <= 100) {
+            return {
+                label: 'Moderate',
+                color: '#F59E0B',
+                image: require('../assets/images/low.png')
+            };
+        }
+        if (val <= 150) {
+            return {
+                label: 'Poor',
+                color: '#EF4444',
+                image: require('../assets/images/very_low.png')
+            };
+        }
+        return {
+            label: 'Hazardous',
+            color: '#7E1F27',
+            image: require('../assets/images/high.png')
+        };
     };
+
     const status = getAQIStatus(aqi);
+
     return (
-        <View style={styles.detailCardContent}>
-            <View style={styles.aqiTopRow}><Text style={styles.aqiVal}>{aqi}</Text><View style={[styles.aqiBadge, { backgroundColor: status.color }]}><Text style={styles.aqiBadgeText}>AQI</Text></View></View>
-            <Text style={styles.aqiDesc}>{status.label}</Text>
-            <View style={styles.aqiBarBg}><View style={[styles.aqiBarFill, { width: `${Math.min(100, (aqi / 200) * 100)}%`, backgroundColor: status.color }]} /></View>
-            <Text style={styles.aqiPM}>PM 2.5: {pm25.toFixed(1)}</Text>
+        <View style={styles.aqiContainer}>
+            <View style={styles.aqiTextSection}>
+                <View style={styles.aqiTopRow}>
+                    <Text style={styles.aqiVal}>{aqi}</Text>
+                    <View style={[styles.aqiBadge, { backgroundColor: status.color }]}>
+                        <Text style={styles.aqiBadgeText}>AQI</Text>
+                    </View>
+                </View>
+                <Text style={[styles.aqiDesc, { color: status.color }]}>{status.label}</Text>
+                <View style={styles.aqiBarBg}>
+                    <View style={[styles.aqiBarFill, { width: `${Math.min(100, (aqi / 200) * 100)}%`, backgroundColor: status.color }]} />
+                </View>
+                <Text style={styles.aqiPM}>PM 2.5: {pm25.toFixed(1)}</Text>
+            </View>
+            <View style={styles.aqiImageSection}>
+                <Image source={status.image} style={styles.aqiClipart} resizeMode="contain" />
+            </View>
         </View>
     );
 };
 
 // --- Card Wrapper ---
-const DetailCard = ({ title, children, icon }: { title: string, children: React.ReactNode, icon?: string }) => (
-    <View style={styles.detailCard}>
+const DetailCard = ({ title, children, icon, isFullWidth }: { title: string, children: React.ReactNode, icon?: string, isFullWidth?: boolean }) => (
+    <View style={[styles.detailCard, isFullWidth && styles.detailCardFullWidth]}>
         <View style={styles.detailCardHeader}>
             <Ionicons name={icon as any} size={14} color="#3B82F6" style={{ marginRight: 6 }} />
             <Text style={styles.detailCardTitle}>{title}</Text>
@@ -270,10 +356,25 @@ export default function WeatherScreen() {
     const [locationName, setLocationName] = useState({ city: 'Loading...', country: '' });
     const [activeOverviewTab, setActiveOverviewTab] = useState<'Humidity' | 'Rainfall' | 'Wind'>('Humidity');
 
-    const conditionMap: Record<number, string> = {
-        0: 'Sunny', 1: 'Clear', 2: 'Partly Cloudy', 3: 'Cloudy', 45: 'Foggy', 48: 'Foggy', 51: 'Drizzle', 61: 'Rainy', 80: 'Showers', 95: 'Stormy'
+    const getWeatherCondition = (code: number) => {
+        if (code === 0) return 'Sunny';
+        if (code === 1) return 'Clear';
+        if (code === 2) return 'Partly Cloudy';
+        if (code === 3) return 'Cloudy';
+        if (code === 45 || code === 48) return 'Foggy';
+        if (code >= 51 && code <= 55) return 'Drizzle';
+        if (code >= 56 && code <= 57) return 'Freezing Drizzle';
+        if (code >= 61 && code <= 63) return 'Rainy';
+        if (code === 65) return 'Heavy Rain';
+        if (code >= 66 && code <= 67) return 'Freezing Rain';
+        if (code >= 71 && code <= 75) return 'Snowy';
+        if (code === 77) return 'Snow Grains';
+        if (code >= 80 && code <= 82) return 'Showers';
+        if (code >= 85 && code <= 86) return 'Snow Showers';
+        if (code === 95) return 'Thunderstorm';
+        if (code === 96 || code === 99) return 'Thunderstorm';
+        return 'Overcast';
     };
-    const getWeatherCondition = (code: number) => conditionMap[code] || 'Cloudy';
 
     const fetchWeather = async () => {
         try {
@@ -282,25 +383,64 @@ export default function WeatherScreen() {
 
             let latitude = route.params?.latitude || 10.8505;
             let longitude = route.params?.longitude || 76.2711;
-            let city = 'Kochi';
+            let city = 'Local Area';
             let country = 'India';
 
-            const gpsFetched = !!(route.params?.latitude && route.params?.longitude);
+            const isDefaultKochi = Math.abs(latitude - 10.8505) < 0.0001 && Math.abs(longitude - 76.2711) < 0.0001;
+            const gpsFetched = !!(route.params?.latitude && route.params?.longitude) && !isDefaultKochi;
 
             if (!gpsFetched) {
+                let resolved = false;
                 try {
                     let { status } = await Location.requestForegroundPermissionsAsync();
                     if (status === 'granted') {
                         const location = await Location.getCurrentPositionAsync();
                         latitude = location.coords.latitude;
                         longitude = location.coords.longitude;
+                        resolved = true;
+                        // Don't set city here — let reverse geocoding resolve the actual name below
                     }
                 } catch (locErr) {
-                    console.warn('GPS location retrieval failed:', locErr);
+                    console.warn('Native GPS retrieval failed:', locErr);
                 }
+
+                if (!resolved) {
+                    try {
+                        const res = await fetch('https://ip-api.com/json/');
+                        const data = await res.json();
+                        if (data && typeof data.lat === 'number' && typeof data.lon === 'number') {
+                            latitude = data.lat;
+                            longitude = data.lon;
+                            city = data.city || 'Local Area';
+                            country = data.country || 'India';
+                            resolved = true;
+                        }
+                    } catch (ipErr1) {
+                        console.warn('ip-api.com fallback failed:', ipErr1);
+                    }
+                }
+
+                if (!resolved) {
+                    try {
+                        const res = await fetch('https://ipapi.co/json/');
+                        const data = await res.json();
+                        if (data && typeof data.latitude === 'number' && typeof data.longitude === 'number') {
+                            latitude = data.latitude;
+                            longitude = data.longitude;
+                            city = data.city || 'Local Area';
+                            country = data.country_name || 'India';
+                            resolved = true;
+                        }
+                    } catch (ipErr2) {
+                        console.warn('ipapi.co fallback failed:', ipErr2);
+                    }
+                }
+            } else if (isDefaultKochi) {
+                city = 'Kochi';
+                country = 'India';
             }
 
-            const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,relative_humidity_2m,surface_pressure,precipitation,uv_index,wind_speed_10m&daily=sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7`;
+            const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,relative_humidity_2m,surface_pressure,precipitation,uv_index,wind_speed_10m&daily=sunrise,sunset,uv_index_max&timezone=auto&forecast_days=7&models=gfs_seamless`;
             const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${latitude}&longitude=${longitude}&current=european_aqi,pm2_5&timezone=auto`;
 
             const [weatherResponse, aqiResponse, geocode] = await Promise.all([
@@ -317,9 +457,40 @@ export default function WeatherScreen() {
                 aqiResponse.json()
             ]);
 
-            if (geocode && geocode.length > 0) {
-                city = geocode[0].city || geocode[0].region || 'Unknown';
-                country = geocode[0].country || '';
+            if (geocode && geocode.length > 0 && geocode[0].city) {
+                city = geocode[0].city;
+                country = geocode[0].country || country;
+            } else {
+                let resolvedCity = false;
+                try {
+                    const res = await fetch('https://ip-api.com/json/');
+                    const data = await res.json();
+                    if (data && data.city) {
+                        city = data.city;
+                        country = data.country || country;
+                        resolvedCity = true;
+                    }
+                } catch (e) {
+                    console.warn('IP geocode fallback 1 failed:', e);
+                }
+
+                if (!resolvedCity) {
+                    try {
+                        const res = await fetch('https://ipapi.co/json/');
+                        const data = await res.json();
+                        if (data && data.city) {
+                            city = data.city;
+                            country = data.country_name || country;
+                            resolvedCity = true;
+                        }
+                    } catch (e) {
+                        console.warn('IP geocode fallback 2 failed:', e);
+                    }
+                }
+
+                if (!resolvedCity && (city === 'Local Area' || city === 'Current Location')) {
+                    city = 'Current Location';
+                }
             }
 
             setLocationName({ city, country });
@@ -348,7 +519,20 @@ export default function WeatherScreen() {
     }
 
     const current = weatherData.current;
-    const nextHourIndex = weatherData.hourly.time.findIndex((t: string) => new Date(t) > new Date());
+    // Use the hourly weather_code for the current hour — more accurate than the
+    // interpolated "current" field which can report thunderstorm when it's partly cloudy
+    const currentHourIndex = weatherData.hourly.time.findIndex((t: string) => {
+        const hourTime = new Date(t);
+        const now = new Date();
+        return hourTime.getHours() === now.getHours() && hourTime.getDate() === now.getDate();
+    });
+    const currentWeatherCode = currentHourIndex >= 0
+        ? weatherData.hourly.weather_code[currentHourIndex]
+        : current.weather_code;
+    console.log('[Weather Debug] current.weather_code:', current.weather_code, '| hourly weather_code:', currentHourIndex >= 0 ? weatherData.hourly.weather_code[currentHourIndex] : 'N/A', '| using:', currentWeatherCode, '→', getWeatherCondition(currentWeatherCode));
+    console.log('[Weather Debug] coordinates used:', weatherData.latitude, weatherData.longitude);
+    let nextHourIndex = weatherData.hourly.time.findIndex((t: string) => new Date(t) > new Date());
+    if (nextHourIndex === -1) nextHourIndex = 0;
     const nextHours = weatherData.hourly.time.slice(nextHourIndex, nextHourIndex + 12).map((time: string, index: number) => {
         const dataIndex = nextHourIndex + index;
         return {
@@ -369,15 +553,15 @@ export default function WeatherScreen() {
                 <View style={styles.todayCard}>
                     <View style={styles.cardTopRow}><Text style={styles.cardTodayLabel}>Today</Text><Text style={styles.cardDateLabel}>{new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', weekday: 'short' })}</Text></View>
                     <View style={styles.mainWeatherRow}>
-                        <View><Text style={styles.itConditionText}>It's {getWeatherCondition(current.weather_code)}</Text><View style={styles.tempContainer}><Text style={styles.bigTempText}>{Math.round(current.temperature_2m)}</Text><View style={styles.degWrap}><Text style={styles.degText}>O</Text><Text style={styles.cText}>C</Text></View></View></View>
-                        <View style={styles.iconWrap}><LottieView source={getWeatherLottieSource(current.weather_code)} autoPlay loop style={{ width: 100, height: 100 }} /></View>
+                        <View><Text style={styles.itConditionText}>It's {getWeatherCondition(currentWeatherCode)}</Text><View style={styles.tempContainer}><Text style={styles.bigTempText}>{Math.round(current.temperature_2m)}</Text><View style={styles.degWrap}><Text style={styles.degText}>O</Text><Text style={styles.cText}>C</Text></View></View></View>
+                        <View style={styles.iconWrap}><LottieView source={getWeatherLottieSource(currentWeatherCode)} autoPlay loop style={{ width: 100, height: 100 }} /></View>
                     </View>
                     <View style={styles.locationContainer}><Ionicons name="location" size={14} color="#FFB800" /><Text style={styles.locationText}>{locationName.city}, {locationName.country}</Text></View>
                 </View>
                 <View style={styles.miniStatsRow}>
                     <View style={[styles.miniStatItem, { flex: 1.6 }]}>
-                        <LottieView source={getWeatherLottieSource(current.weather_code)} autoPlay loop style={{ width: 22, height: 22 }} />
-                        <Text style={styles.miniStatText} numberOfLines={1}>{getWeatherCondition(current.weather_code)}</Text>
+                        <LottieView source={getWeatherLottieSource(currentWeatherCode)} autoPlay loop style={{ width: 22, height: 22 }} />
+                        <Text style={styles.miniStatText} numberOfLines={1}>{getWeatherCondition(currentWeatherCode)}</Text>
                     </View>
                     <View style={styles.miniStatItem}>
                         <LottieView source={windLottieSource} autoPlay loop style={{ width: 22, height: 22 }} />
@@ -398,16 +582,16 @@ export default function WeatherScreen() {
                     <View style={styles.overviewTopRow}>
                         <View style={styles.tabContainer}>
                             {(['Humidity', 'Rainfall', 'Wind'] as const).map(tab => (
-                                <TouchableOpacity 
-                                    key={tab} 
-                                    onPress={() => setActiveOverviewTab(tab)} 
+                                <TouchableOpacity
+                                    key={tab}
+                                    onPress={() => setActiveOverviewTab(tab)}
                                     style={[styles.tabBtn, activeOverviewTab === tab && styles.tabBtnActive]}
                                 >
-                                    <Ionicons 
-                                        name={tab === 'Humidity' ? 'water' : tab === 'Rainfall' ? 'umbrella' : 'speedometer'} 
-                                        size={12} 
-                                        color={activeOverviewTab === tab ? '#3B82F6' : '#94A3B8'} 
-                                        style={{ marginRight: 4 }} 
+                                    <Ionicons
+                                        name={tab === 'Humidity' ? 'water' : tab === 'Rainfall' ? 'umbrella' : 'speedometer'}
+                                        size={12}
+                                        color={activeOverviewTab === tab ? '#3B82F6' : '#94A3B8'}
+                                        style={{ marginRight: 4 }}
                                     />
                                     <Text style={[styles.tabText, activeOverviewTab === tab && styles.tabTextActive]}>
                                         {tab}
@@ -425,20 +609,20 @@ export default function WeatherScreen() {
                                     activeOverviewTab === 'Humidity'
                                         ? weatherData.hourly.relative_humidity_2m[i]
                                         : activeOverviewTab === 'Wind'
-                                        ? weatherData.hourly.wind_speed_10m[i]
-                                        : weatherData.hourly.precipitation[i]
+                                            ? weatherData.hourly.wind_speed_10m[i]
+                                            : weatherData.hourly.precipitation[i]
                                 );
                             }
                         });
                         return dailyBuckets.map(b => b.length ? b.reduce((a, b) => a + b) / b.length : 0);
                     })()} />
                 </View>
-                <View style={styles.detailsRow}>
-                    <DetailCard title="UV Index" icon="shield-outline">
+                <View style={styles.detailsColumn}>
+                    <DetailCard title="UV Index" icon="shield-outline" isFullWidth={true}>
                         <UVIndex value={weatherData.hourly.uv_index[new Date().getHours()]} />
                     </DetailCard>
 
-                    <DetailCard title="Air Quality" icon="leaf-outline">
+                    <DetailCard title="Air Quality" icon="leaf-outline" isFullWidth={true}>
                         <AirQuality
                             aqi={weatherData.aqi.current.european_aqi}
                             pm25={weatherData.aqi.current.pm2_5}
@@ -507,6 +691,62 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         gap: 12, // Tighter gap
         marginBottom: 20,
+    },
+    detailsColumn: {
+        flexDirection: 'column',
+        paddingHorizontal: 12,
+        gap: 15,
+        marginBottom: 20,
+    },
+    detailCardFullWidth: {
+        maxWidth: width - 24,
+        width: width - 24,
+        minHeight: 195,
+    },
+    aqiContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        width: '100%',
+        flex: 1,
+    },
+    aqiTextSection: {
+        flex: 1,
+        paddingRight: 10,
+    },
+    aqiImageSection: {
+        flex: 1.3,
+        alignItems: 'center',
+        justifyContent: 'center',
+        alignSelf: 'stretch',
+    },
+    aqiClipart: {
+        width: '100%',
+        height: '100%',
+        transform: [{ scale: 1.25 }],
+    },
+    uvContainer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        width: '100%',
+        flex: 1,
+    },
+    uvLeftSection: {
+        flex: 1.2,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    uvImageSection: {
+        flex: 1.3,
+        alignItems: 'center',
+        justifyContent: 'center',
+        alignSelf: 'stretch',
+    },
+    uvClipart: {
+        width: '100%',
+        height: '100%',
+        transform: [{ scale: 1.0 }],
     },
     detailCard: {
         flex: 1, // Let them expand naturally with gap

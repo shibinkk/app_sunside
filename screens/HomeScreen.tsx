@@ -425,7 +425,18 @@ export default function HomeScreen({ navigation, route }: any) {
             followUserLocation={false}
           />
           
-          <MapLibreGL.UserLocation visible={true} showsUserHeadingIndicator={true} />
+          <MapLibreGL.UserLocation
+            visible={true}
+            showsUserHeadingIndicator={true}
+            onUpdate={(loc) => {
+              if (loc && loc.coords) {
+                setLocation({
+                  latitude: loc.coords.latitude,
+                  longitude: loc.coords.longitude,
+                });
+              }
+            }}
+          />
           
           {routeCoordinates.length > 0 && (
             <MapLibreGL.ShapeSource
